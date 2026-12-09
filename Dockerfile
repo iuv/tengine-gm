@@ -1,11 +1,12 @@
-# syntax=docker/dockerfile:1
+# ---------- 构建阶段 ----------
+FROM --platform=$BUILDPLATFORM alpine:3.22 AS builder
 
-# 不指定 --platform=$BUILDPLATFORM：
-# Buildx 会让此阶段使用 --platform 指定的目标架构
-FROM alpine:3.22 AS builder
+COPY --from=tonistiigi/xx / /
 
-ARG TENGINE_VERSION=3.1.0
-ARG TONGSUO_VERSION=8.4.0
+ENV CC=xx-clang \
+    CXX=xx-clang++ \
+    TENGINE_VERSION="3.1.0" \
+    TONGSUO_VERSION="8.4.0"
 
 RUN apk add --no-cache \
     build-base \
@@ -15,16 +16,20 @@ RUN apk add --no-cache \
     curl \
     ca-certificates \
     linux-headers \
+    clang \
+    lld
+
+RUN xx-apk add --no-cache \
+    gcc \
+    musl-dev \
     openssl-dev \
     pcre2-dev \
     zlib-dev
 
 WORKDIR /tmp/build
 
-RUN curl -fsSL "https://github.com/alibaba/tengine/archive/refs/tags/${TENGINE_VERSION}.tar.gz" \
-        -o tengine.tar.gz \
-    && curl -fsSL "https://github.com/Tongsuo-Project/Tongsuo/archive/refs/tags/${TONGSUO_VERSION}.tar.gz" \
-        -o tongsuo.tar.gz \
+RUN curl -fsSL https://github.com/alibaba/tengine/archive/refs/tags/${TENGINE_VERSION}.tar.gz -o tengine.tar.gz \
+    && curl -fsSL https://github.com/Tongsuo-Project/Tongsuo/archive/refs/tags/${TONGSUO_VERSION}.tar.gz -o tongsuo.tar.gz \
     && tar xzf tengine.tar.gz \
     && tar xzf tongsuo.tar.gz
 
@@ -41,24 +46,31 @@ RUN ./configure \
     --with-stream_ssl_module \
     --with-stream_sni \
     --with-cc-opt="-Wno-error" \
-    && make -j"$(nproc)" \
+    && make -j$(nproc) \
     && make install
 
-# 运行阶段跟随目标平台
-FROM alpine:3.22 AS runtime
+# ---------- 运行阶段 ----------
+FROM alpine:3.22
 
 RUN apk add --no-cache \
     pcre2 \
-    zlib
+    zlib \
+    ca-certificates
 
 COPY --from=builder /usr/local/nginx /usr/local/nginx
 
-RUN mkdir -p /usr/local/nginx/conf/certs
+# 把 Tongsuo 命令和相关工具带进来
+COPY --from=builder /tmp/build/Tongsuo-8.4.0/apps/openssl /usr/local/bin/openssl
+COPY --from=builder /tmp/build/Tongsuo-8.4.0/apps/tongsuo /usr/local/bin/tongsuo
 
-ENV PATH="/usr/local/nginx/sbin:${PATH}"
+RUN chmod +x /usr/local/bin/openssl /usr/local/bin/tongsuo \
+    && mkdir -p /usr/local/nginx/conf/certs \
+    && mkdir -p /usr/local/nginx/html \
+    && echo "ntls ok" > /usr/local/nginx/html/index.html
+
+ENV PATH=/usr/local/nginx/sbin:/usr/local/bin:$PATH
 
 EXPOSE 80 443
 STOPSIGNAL SIGTERM
 
 CMD ["nginx", "-g", "daemon off;"]
-
