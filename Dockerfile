@@ -8,13 +8,17 @@ FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS builder
 
 COPY --from=tonistiigi/xx / /
 
-ARG TARGETPLATFORM
-ARG TARGETARCH
 ARG TENGINE_VERSION
 ARG TONGSUO_VERSION
+ARG TARGETPLATFORM
+ARG TARGETARCH
 
 ENV CC=xx-clang \
-    CXX=xx-clang++
+    CXX=xx-clang++ \
+    AR=xx-ar \
+    RANLIB=xx-ranlib \
+    STRIP=xx-strip \
+    PKG_CONFIG=xx-pkg-config
 
 RUN apk add --no-cache \
     build-base \
@@ -24,7 +28,8 @@ RUN apk add --no-cache \
     ca-certificates \
     linux-headers \
     clang \
-    lld
+    lld \
+    file
 
 RUN xx-apk add --no-cache \
     gcc \
@@ -41,8 +46,9 @@ RUN curl -fsSL https://github.com/alibaba/tengine/archive/refs/tags/${TENGINE_VE
     && tar xzf tongsuo.tar.gz
 
 WORKDIR /tmp/build/Tongsuo-${TONGSUO_VERSION}
-RUN ./Configure linux-aarch64 \
+RUN ./config \
     --prefix=/usr/local/tongsuo \
+    --openssldir=/usr/local/tongsuo/ssl \
     --libdir=lib \
     --api=1.1.1 \
     enable-ntls enable-sm2 enable-sm3 enable-sm4 \
@@ -64,8 +70,7 @@ RUN ./configure \
     && make -j"$(nproc)" \
     && make install
 
-RUN file /usr/local/tongsuo/bin/tongsuo || true \
-    && file /usr/local/nginx/sbin/nginx || true
+RUN file /usr/local/tongsuo/bin/tongsuo /usr/local/tongsuo/bin/openssl /usr/local/nginx/sbin/nginx
 
 FROM alpine:${ALPINE_VERSION}
 
@@ -78,13 +83,13 @@ RUN apk add --no-cache \
 COPY --from=builder /usr/local/nginx /usr/local/nginx
 COPY --from=builder /usr/local/tongsuo /usr/local/tongsuo
 
-ENV PATH=/usr/local/nginx/sbin:/usr/local/tongsuo/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-
 RUN ln -sf /usr/local/tongsuo/bin/openssl /usr/local/bin/openssl \
     && ln -sf /usr/local/tongsuo/bin/tongsuo /usr/local/bin/tongsuo \
     && mkdir -p /usr/local/nginx/conf/certs \
     && mkdir -p /usr/local/nginx/html \
     && echo "ntls ok" > /usr/local/nginx/html/index.html
+
+ENV PATH=/usr/local/nginx/sbin:/usr/local/tongsuo/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 EXPOSE 80 443
 STOPSIGNAL SIGTERM
