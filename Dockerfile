@@ -4,11 +4,12 @@ ARG ALPINE_VERSION=3.22
 ARG TENGINE_VERSION=3.1.0
 ARG TONGSUO_VERSION=8.4.0
 
-# ---------- 构建阶段 ----------
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS builder
 
 COPY --from=tonistiigi/xx / /
 
+ARG TARGETPLATFORM
+ARG TARGETARCH
 ARG TENGINE_VERSION
 ARG TONGSUO_VERSION
 
@@ -17,7 +18,6 @@ ENV CC=xx-clang \
 
 RUN apk add --no-cache \
     build-base \
-    cmake \
     perl \
     perl-dev \
     curl \
@@ -41,8 +41,9 @@ RUN curl -fsSL https://github.com/alibaba/tengine/archive/refs/tags/${TENGINE_VE
     && tar xzf tongsuo.tar.gz
 
 WORKDIR /tmp/build/Tongsuo-${TONGSUO_VERSION}
-RUN ./config \
+RUN ./Configure linux-aarch64 \
     --prefix=/usr/local/tongsuo \
+    --libdir=lib \
     --api=1.1.1 \
     enable-ntls enable-sm2 enable-sm3 enable-sm4 \
     && make -j"$(nproc)" \
@@ -63,26 +64,29 @@ RUN ./configure \
     && make -j"$(nproc)" \
     && make install
 
-# ---------- 运行阶段 ----------
+RUN file /usr/local/tongsuo/bin/tongsuo || true \
+    && file /usr/local/nginx/sbin/nginx || true
+
 FROM alpine:${ALPINE_VERSION}
 
 RUN apk add --no-cache \
     pcre2 \
     zlib \
-    ca-certificates
+    ca-certificates \
+    libgcc
 
 COPY --from=builder /usr/local/nginx /usr/local/nginx
 COPY --from=builder /usr/local/tongsuo /usr/local/tongsuo
 
+ENV PATH=/usr/local/nginx/sbin:/usr/local/tongsuo/bin:/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
 RUN ln -sf /usr/local/tongsuo/bin/openssl /usr/local/bin/openssl \
-    && ln -sf /usr/local/tongsuo/bin/openssl /usr/local/bin/tongsuo \
+    && ln -sf /usr/local/tongsuo/bin/tongsuo /usr/local/bin/tongsuo \
     && mkdir -p /usr/local/nginx/conf/certs \
     && mkdir -p /usr/local/nginx/html \
     && echo "ntls ok" > /usr/local/nginx/html/index.html
 
-ENV PATH=/usr/local/nginx/sbin:/usr/local/tongsuo/bin:/usr/local/bin:$PATH
-
 EXPOSE 80 443
 STOPSIGNAL SIGTERM
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["/usr/local/nginx/sbin/nginx", "-g", "daemon off;"]
