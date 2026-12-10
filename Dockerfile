@@ -71,20 +71,20 @@ RUN apk add --no-cache \
 # ---------- 复制 Tengine 安装树 ----------
 COPY --from=builder /usr/local/nginx /usr/local/nginx
 
-# ---------- 复制 Tongsuo 完整安装树（含 bin/openssl、库文件、头文件等） ----------
+# ---------- 复制 Tongsuo 完整安装树 ----------
 COPY --from=builder /usr/local/tongsuo /usr/local/tongsuo
 
-# ---------- 设置 PATH 与动态库路径 ----------
+# ---------- 设置 PATH 与动态库路径（musl 依赖 LD_LIBRARY_PATH） ----------
 ENV PATH="/usr/local/tongsuo/bin:/usr/local/nginx/sbin:${PATH}"
 ENV LD_LIBRARY_PATH="/usr/local/tongsuo/lib64:/usr/local/tongsuo/lib:${LD_LIBRARY_PATH}"
 
-# 确保动态链接器能找到 Tongsuo 的共享库
-RUN ldconfig
-
-# 创建 openssl 软链接（如果 Tongsuo 只安装了 openssl 可执行文件，也可确保 tongsuo 命令可用）
+# 创建 tongsuo 软链接（如果只有 openssl 可执行文件）
 RUN if [ -x /usr/local/tongsuo/bin/openssl ] && [ ! -e /usr/local/tongsuo/bin/tongsuo ]; then \
         ln -s /usr/local/tongsuo/bin/openssl /usr/local/tongsuo/bin/tongsuo; \
     fi
+
+# 验证 openssl 命令可正常执行
+RUN openssl version
 
 # 证书工作目录
 RUN mkdir -p /usr/local/nginx/conf/certs
